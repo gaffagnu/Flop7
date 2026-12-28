@@ -1,4 +1,7 @@
 // The rules, with no DOM. Used by app.js and test.js.
+// A new game needs 1 entry in GAMES here, 1 pad in PADS (app.js) and its colors in style.css.
+
+// FLOP 7
 const NUMBERS = Array.from({ length: 13 }, (_, i) => String(i));
 const MODIFIERS = ["x2", "+2", "+4", "+6", "+8", "+10"];
 const SEVEN_BONUS = 15;
@@ -6,25 +9,36 @@ const SEVEN_BONUS = 15;
 const numberCards = hand => hand.filter(card => NUMBERS.includes(card));
 
 // x2 doubles the number cards only. The + cards and the 7 card bonus are added after.
-function handPoints(hand) {
+function flopPoints(hand) {
   const numbers = numberCards(hand);
   const sum = numbers.reduce((total, card) => total + Number(card), 0) * (hand.includes("x2") ? 2 : 1);
   const plus = hand.filter(card => card.startsWith("+")).reduce((total, card) => total + Number(card), 0);
   return sum + plus + (numbers.length === 7 ? SEVEN_BONUS : 0);
 }
 
-function toggleCard(hand, card) {
+function flopTap(hand, card) {
   if (hand.includes(card)) return hand.filter(c => c !== card);
   if (NUMBERS.includes(card) && numberCards(hand).length >= 7) return hand;
   return [...hand, card];
 }
 
-// An entry is {hand, bust}, or null while the player has no score in that round.
-const entryPoints = entry => (!entry || entry.bust ? 0 : handPoints(entry.hand));
+// 500 (Danish rummy). The hand is the list of taps: "+25" is a joker on the table, "-25" one left in the hand.
+const CARDS_500 = [{ value: 25, name: "Joker" }, { value: 15, name: "Es" }, { value: 10, name: "10, B, D, K" }, { value: 5, name: "2 til 9" }];
 
-const newGame = (players, goal) => ({ players, goal, rounds: [players.map(() => null)], sel: { p: 0, r: 0 }, hand: [], startedAt: Date.now() });
+const GAMES = {
+  flop7: { name: "Flop 7", about: "Saml 7 kort", mark: "7", goal: 200, points: flopPoints, tap: flopTap },
+  rummy500: { name: "500", about: "Dansk rommy", mark: "A", goal: 500, points: hand => hand.reduce((sum, tap) => sum + Number(tap), 0), tap: (hand, tap) => [...hand, tap] },
+};
 
-const totals = game => game.players.map((_, p) => game.rounds.reduce((sum, round) => sum + entryPoints(round[p]), 0));
+// THE SCORE SHEET, the same for all games. An entry is {hand, bust}, or null while the player has no score in that round.
+const rulesOf = game => GAMES[game.type] ?? GAMES.flop7;   // games saved before 500 came have no type
+const handPoints = game => rulesOf(game).points(game.hand);
+const entryPoints = (game, entry) => (!entry || entry.bust ? 0 : rulesOf(game).points(entry.hand));
+const tapCard = (game, card) => ({ ...game, hand: rulesOf(game).tap(game.hand, card) });
+
+const newGame = (type, players, goal) => ({ type, players, goal, rounds: [players.map(() => null)], sel: { p: 0, r: 0 }, hand: [], startedAt: Date.now() });
+
+const totals = game => game.players.map((_, p) => game.rounds.reduce((sum, round) => sum + entryPoints(game, round[p]), 0));
 
 // The game ends after a full round when 1 player leads with the goal or more. A tie plays on.
 function winner(game) {
@@ -57,4 +71,4 @@ function select(game, p, r) {
   return { ...game, sel: { p, r }, hand: entry && !entry.bust ? entry.hand : [] };
 }
 
-if (typeof module !== "undefined") module.exports = { handPoints, toggleCard, newGame, totals, winner, saveEntry, select, selectNext, entryPoints };
+if (typeof module !== "undefined") module.exports = { GAMES, handPoints, tapCard, newGame, totals, winner, saveEntry, select, selectNext, entryPoints };

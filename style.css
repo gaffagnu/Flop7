@@ -6,6 +6,13 @@
 @media (prefers-color-scheme: dark) {
   :root { --ground: #2E1C41; --well: #49305F; --ink: #F5EEFF; --gray: #C6B4DA; --accent: #D7B6FF; --on-accent: #2E1C41; --line: #F5EEFF33; }
 }
+/* Each game has its own colors. [data-game] stands on the page and on the tiles of the menu. */
+[data-game="rummy500"] { --ground: #BFE8D2; --well: #93D3B1; --ink: #0E2A1E; --gray: #2F5443; --accent: #11593C; --on-accent: #E4F8EC; --line: #0E2A1E33; }
+[data-game="flop7"] { --ground: #E0C8FE; --well: #CFA8FF; --ink: #261736; --gray: #5A4870; --accent: #5D258B; --on-accent: #F3E8FF; --line: #26173633; }
+@media (prefers-color-scheme: dark) {
+  [data-game="rummy500"] { --ground: #10291E; --well: #24503B; --ink: #EAFBF1; --gray: #A9CDBB; --accent: #93E0B8; --on-accent: #10291E; --line: #EAFBF133; }
+  [data-game="flop7"] { --ground: #2E1C41; --well: #49305F; --ink: #F5EEFF; --gray: #C6B4DA; --accent: #D7B6FF; --on-accent: #2E1C41; --line: #F5EEFF33; }
+}
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html { background: var(--ground); }
 body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; background: var(--ground); color: var(--ink); touch-action: manipulation; -webkit-text-size-adjust: 100%; }
@@ -65,6 +72,22 @@ input[type="number"] { width: 110px; }
 .icon { width: 48px; padding: 0; font-size: 20px; flex: none; }
 .game { border-top: 1px solid var(--line); padding-top: 10px; }
 
+.games { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.games button { display: flex; align-items: center; gap: 12px; min-height: 72px; padding: 8px 12px; color: var(--ink); text-align: left; }
+.games button[aria-pressed="true"] { color: var(--on-accent); }
+.games small { display: block; font-size: 14px; font-weight: 400; }
+.mark { flex: none; width: 36px; height: 50px; border-radius: 8px; display: grid; place-items: center; font-size: 22px; font-weight: 700; background: var(--accent); color: var(--on-accent); }
+.games [aria-pressed="true"] .mark { background: var(--on-accent); color: var(--accent); }
+
+.sides { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.side { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.side p { display: flex; padding: 0 4px; font-weight: 600; }
+.side button { border: 2px solid transparent; display: flex; align-items: center; gap: 6px; min-height: 54px; padding: 4px 10px; text-align: left; line-height: 1.2; }
+.side small { display: block; font-size: 14px; font-weight: 400; }
+.minus button { background: none; border-color: var(--well); }
+.count { flex: none; min-width: 28px; height: 28px; padding: 0 6px; border-radius: 14px; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); font-variant-numeric: tabular-nums; }
+.even button { flex: 1; }
+
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .player { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; }
@@ -77,5 +100,5 @@ nav { position: sticky; bottom: 0; background: var(--ground); display: flex; jus
 nav:empty { display: none; }
 nav button { flex: 1; max-width: 176px; background: none; }
 nav button[aria-current="page"] { background: var(--well); }
-@media (max-height: 700px) { .pad button { height: 46px; } .bigcard { width: 62px; height: 78px; } .bigcard b { font-size: 29px; } main { gap: 10px; } }
+@media (max-height: 700px) { .pad button { height: 46px; } .side button { min-height: 44px; } .bigcard { width: 62px; height: 78px; } .bigcard b { font-size: 29px; } main { gap: 10px; } }
 @media (prefers-reduced-motion: reduce) { button:active { transform: none; } }
