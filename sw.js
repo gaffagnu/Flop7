@@ -1,5 +1,5 @@
 // Network first, so a new version shows at once. The cache answers when there is no connection.
-const CACHE = "flop7-v4";
+const CACHE = "flop7-v5";
 const FILES = ["./", "index.html", "style.css", "game.js", "sync.js", "net.js", "app.js", "vendor/p2p.js", "vendor/qr.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
 self.addEventListener("install", event => { event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener("activate", event => event.waitUntil(

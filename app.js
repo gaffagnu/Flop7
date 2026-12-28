@@ -8,6 +8,7 @@ let doc = loadDoc();
 let panel = null;       // "group" or "join": a page over the others, not saved
 let invited = "";       // the code of the link that opened the app
 let wakeLock = null;
+const ending = document.getElementById("ending");
 
 function load() {
   try {
@@ -122,7 +123,7 @@ const views = {
       <div class="bottom"><div class="row actions"><button data-do="undo" ${state.undo.length ? "" : "disabled"}>Fortryd</button><button class="main" data-do="finish">Nyt spil</button></div></div>`;
     const pad = PADS[g.type ?? "flop7"];
     return `<div class="hero"><div class="bigcard" aria-live="polite"><b>${handPoints(g) + finePoints(g, p, r)}</b><span>point</span></div>
-        <div class="grow"><h1>${esc(g.players[p])}</h1><p class="gray">${editing ? "Retter runde" : "Runde"} ${r + 1} · ${pad.hint(g) || `først til ${g.goal}`}</p></div></div>
+        <div class="grow"><h1>${esc(g.players[p])}</h1><p class="gray">${editing ? "Retter runde" : "Runde"} ${r + 1} · ${pad.hint(g) || `først til ${g.goal}`}</p></div><button class="end" data-do="askEnd">Afslut</button></div>
       <div class="players">${g.players.map((name, i) => { const e = g.rounds[open][i]; return `<button data-do="pick" data-p="${i}" class="${e ? "done" : ""}" aria-pressed="${i === p}"><span>${esc(name)}</span><b>${sums[i]}</b><small>${!e ? (finePoints(g, i, open) ? `straf ${finePoints(g, i, open)}` : "") : e.bust ? "Bust" : signed(roundPoints(g, i, open))}</small></button>`; }).join("")}</div>
       <div class="bottom">${pad.keys(g)}
         <div class="row actions"><button data-do="undo" ${state.undo.length ? "" : "disabled"}>Fortryd</button><button class="main" data-do="save">${editing ? "Gem rettelse" : "Gem point"}</button></div></div>`;
@@ -136,8 +137,7 @@ const views = {
       <h2>Stilling</h2>${ranking(g.players, sums)}`;
   },
   history() {
-    return `<h1>Tidligere spil</h1>${state.history.length ? historyList() : `<p class="gray">Færdige spil bliver gemt her.</p>`}
-      <div class="bottom"><div class="row even"><button data-do="pause">Læg til side</button><button data-do="quit">Afslut spil</button></div></div>`;
+    return `<h1>Tidligere spil</h1>${state.history.length ? historyList() : `<p class="gray">Færdige spil bliver gemt her.</p>`}`;
   },
   group() {
     return `<div class="row"><h1 class="grow">Gruppe</h1><button data-do="showPanel" data-panel="">Tilbage</button></div>
@@ -168,6 +168,7 @@ function historyList() {
 
 function render(keepInput = false) {
   if (panel === "group" && !state.group) panel = null;
+  if (!state.game) ending.close();   // paused or ended, here or on another phone
   const view = panel ?? (state.game ? state.view : "setup");
   const active = document.activeElement, focus = active?.dataset?.do ? { ...active.dataset } : null;
   document.documentElement.dataset.game = state.game ? state.game.type ?? "flop7" : state.type;
@@ -223,6 +224,10 @@ const actions = {
     openGame({ ...newGame(state.type, state.picked.map(playerName), goalOf(state.type)), id: newId(), ids: [...state.picked] });
   },
   resume({ id }) { openGame(state.paused.find(g => g.id === id)); },
+  askEnd() {
+    ending.querySelector("#end-note").textContent = state.group ? "Pointene bliver ikke gemt, og spillet forsvinder for alle i gruppen" : "Pointene bliver ikke gemt";
+    ending.showModal();
+  },
   pause() { putAside = state.game.id; openGame(null); },
   card({ card }) { state.game = tapCard(state.game, card); },
   untap() { state.game = { ...state.game, hand: state.game.hand.slice(0, -1) }; },
@@ -258,7 +263,7 @@ const actions = {
     if (winner(g) >= 0) state.history = [{ id: g.id, at: Date.now(), type: g.type, players: g.players, totals: totals(g) }, ...state.history].slice(0, 100);
     state.game = null; state.undo = [];
   },
-  quit() { if (winner(state.game) >= 0 || confirm(state.group ? "Afslut spillet uden at gemme det? Det forsvinder for alle i gruppen." : "Afslut spillet uden at gemme det?")) actions.finish(); },
+  quit() { actions.finish(); },
   forget({ i }) { if (confirm(state.group ? "Slet dette spil for alle i gruppen?" : "Slet dette spil?")) state.history = state.history.filter((_, j) => j !== +i); },
   showPanel({ panel: next }) { panel = next || null; if (!panel) invited = ""; },
   createGroup() { enterGroup(newCode()); },
@@ -318,6 +323,8 @@ async function drawQr() {
     box.innerHTML = qr.createSvgTag({ scalable: true, margin: 8 });
   } catch { /* offline: the code in letters still stands there */ }
 }
+
+ending.querySelector("[data-close]").addEventListener("click", () => ending.close());
 
 // The scanner is in the app because the iPhone's camera opens links in Safari, which has its own data.
 const scanner = document.getElementById("scanner");

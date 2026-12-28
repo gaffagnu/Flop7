@@ -97,10 +97,14 @@ input[type="number"] { width: 110px; }
 .qr svg { display: block; width: 100%; height: 100%; }
 .code { text-align: center; font-size: 24px; font-weight: 700; letter-spacing: .04em; user-select: all; -webkit-user-select: all; }
 #join { display: flex; flex-direction: column; gap: 8px; }
-#scanner { width: min(420px, 92vw); padding: 12px; border: 0; border-radius: 18px; background: var(--ground); color: var(--ink); }
-#scanner::backdrop { background: #000A; }
+dialog { width: min(420px, 92vw); padding: 12px; border: 0; border-radius: 18px; background: var(--ground); color: var(--ink); }
+dialog::backdrop { background: #000A; }
 #scanner video { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 12px; background: #000; margin-bottom: 12px; }
-#scanner button { width: 100%; }
+dialog button { width: 100%; min-height: 50px; }
+dialog small { display: block; font-size: 14px; font-weight: 400; }
+#ending { padding: 16px; }
+#ending button { margin-top: 10px; padding: 8px 14px; }
+.end { align-self: flex-start; flex: none; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
