@@ -25,6 +25,9 @@ function flopTap(hand, card) {
 // 500 (Danish rummy). The hand is the list of taps: "+25" is a joker on the table, "-25" one left in the hand.
 const CARDS_500 = [{ value: 25, name: "Joker" }, { value: 15, name: "Es" }, { value: 10, name: "10, B, D, K" }, { value: 5, name: "2 til 9" }];
 
+// All cards of all games, by the names that a hand holds.
+const CARD_NAMES = [...NUMBERS, ...MODIFIERS, ...CARDS_500.flatMap(({ value }) => ["+" + value, "-" + value])];
+
 const GAMES = {
   flop7: { name: "Flop 7", about: "Saml 7 kort", mark: "7", goal: 200, points: flopPoints, tap: flopTap },
   rummy500: { name: "500", about: "Dansk rommy", mark: "A", goal: 500, points: hand => hand.reduce((sum, tap) => sum + Number(tap), 0), tap: (hand, tap) => [...hand, tap] },
@@ -47,18 +50,30 @@ function winner(game) {
   return best >= game.goal && sums.filter(s => s === best).length === 1 ? sums.indexOf(best) : -1;
 }
 
+// The last round is the open one: a new round starts when all have a score and nobody has won.
+// A correction can end the game early or open it again, so this is worked out anew after each change.
+function tidy(game) {
+  const rounds = [...game.rounds];
+  while (rounds.length > 1 && rounds.at(-1).every(e => !e)) rounds.pop();
+  const next = { ...game, rounds };
+  return rounds.every(round => round.every(Boolean)) && winner(next) < 0 ? { ...next, rounds: [...rounds, game.players.map(() => null)] } : next;
+}
+
+const setEntry = (game, p, r, entry) => tidy({ ...game, rounds: game.rounds.map((round, i) => (i === r ? round.map((old, j) => (j === p ? entry : old)) : round)) });
+
+// With more phones a score can be missing in a round before the last one, so that round comes first.
+function openRound(game) {
+  const r = game.rounds.findIndex(round => !round.every(Boolean));
+  return r < 0 ? game.rounds.length - 1 : r;
+}
+
 function saveEntry(game, entry) {
-  const { p, r } = game.sel;
-  let rounds = game.rounds.map((round, i) => (i === r ? round.map((old, j) => (j === p ? entry : old)) : round));
-  // A correction can end the game early or open it again, so the open round is worked out anew.
-  if (rounds.length > 1 && rounds.at(-1).every(e => !e)) rounds = rounds.slice(0, -1);
-  let next = { ...game, rounds, hand: [] };
-  if (rounds.at(-1).every(Boolean) && winner(next) < 0) next = { ...next, rounds: [...rounds, game.players.map(() => null)] };
-  return selectNext(next, r === next.rounds.length - 1 ? p : -1);
+  const { p, r } = game.sel, next = setEntry(game, p, r, entry);
+  return selectNext(next, r === openRound(next) ? p : -1);
 }
 
 function selectNext(game, after = -1) {
-  const r = game.rounds.length - 1, n = game.players.length;
+  const r = openRound(game), n = game.players.length;
   for (let i = 1; i <= n; i++) {
     const p = (after + i + n) % n;
     if (!game.rounds[r][p]) return { ...game, sel: { p, r }, hand: [] };
@@ -71,4 +86,4 @@ function select(game, p, r) {
   return { ...game, sel: { p, r }, hand: entry && !entry.bust ? entry.hand : [] };
 }
 
-if (typeof module !== "undefined") module.exports = { GAMES, handPoints, tapCard, newGame, totals, winner, saveEntry, select, selectNext, entryPoints };
+if (typeof module !== "undefined") module.exports = { GAMES, CARD_NAMES, tidy, setEntry, openRound, handPoints, tapCard, newGame, totals, winner, saveEntry, select, selectNext, entryPoints };

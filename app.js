@@ -1,7 +1,12 @@
-const KEY = "flop7-state-v1", MAX_PLAYERS = 18;
+// ?profil=2 gives a second, separate set of data in the same browser, to try a group out.
+const profile = new URLSearchParams(location.search).get("profil");
+const KEY = "flop7-state-v1" + (profile ? "-" + profile : ""), MAX_PLAYERS = 18;
 const app = document.getElementById("app"), tabs = document.getElementById("tabs");
-const fresh = { view: "play", roster: [], picked: [], teams: [], editing: false, type: "flop7", goals: {}, game: null, undo: [], history: [] };
+const fresh = { view: "play", roster: [], picked: [], teams: [], editing: false, type: "flop7", goals: {}, game: null, paused: [], undo: [], history: [], group: null, device: null };
 let state = load();
+let doc = loadDoc();
+let panel = null;       // "group" or "join": a page over the others, not saved
+let invited = "";       // the code of the link that opened the app
 let wakeLock = null;
 
 function load() {
@@ -10,22 +15,34 @@ function load() {
     const all = { ...fresh, ...saved };
     if (goal && !saved.goals) all.goals = { flop7: goal };   // from when Flop 7 was the only game
     if (!GAMES[all.type]) all.type = fresh.type;
+    // From before groups: games had no id, and undo kept whole games.
+    all.device ??= newId();
+    if (all.game && !all.game.id) all.game = { ...all.game, id: newId(), type: all.game.type ?? "flop7" };
+    all.history = all.history.map(h => ({ ...h, id: h.id ?? "h" + h.at.toString(36), type: h.type ?? "flop7" }));
+    all.undo = all.undo.filter(u => u.now);
     return all;
-  } catch { return { ...fresh }; }
+  } catch { return { ...fresh, device: newId() }; }
+}
+function loadDoc() {
+  try { return state.group ? JSON.parse(localStorage.getItem(KEY + "-doc")) ?? {} : {}; } catch { return {}; }
 }
 function store() {
-  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* private mode: the game lives until the page closes */ }
+  if (state.group) broadcast(commit(doc, toRecords(state), state.device));
+  try {
+    localStorage.setItem(KEY, JSON.stringify(state));
+    localStorage.setItem(KEY + "-doc", JSON.stringify(doc));
+  } catch { /* private mode: the game lives until the page closes */ }
 }
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-const same = (a, b) => a.trim().toLocaleLowerCase("da") === b.trim().toLocaleLowerCase("da");
+function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+const same = sameName;
 // A team is its players in their order of play.
 const teamOf = ids => state.teams.find(t => t.ids.join() === ids.join());
 const playerName = id => state.roster.find(p => p.id === id).name;
 function renamePlayer(id, name) {
   const fix = g => g && { ...g, players: g.players.map((n, i) => (g.ids[i] === id ? name : n)) };
   state.roster = state.roster.map(p => (p.id === id ? { ...p, name } : p));
-  state.game = fix(state.game); state.undo = state.undo.map(fix);
+  state.game = fix(state.game); state.paused = state.paused.map(fix);
 }
 function askName(question, old, others) {
   const name = prompt(question, old)?.trim().slice(0, 24);
@@ -35,10 +52,17 @@ function askName(question, old, others) {
 }
 const goalOf = type => state.goals[type] ?? GAMES[type].goal;
 const signed = n => (n > 0 ? "+" : "") + n;
-const setGame = (game, undoable) => {
-  if (undoable) state.undo = [...state.undo, { ...state.game, hand: state.game.hand }].slice(-30);
-  state.game = game;
-};
+// Undo takes back only what this phone wrote, so it never removes the scores of others.
+function writeEntry(entry) {
+  const { id, sel: { p, r }, hand, rounds, fixing } = state.game;
+  state.undo = [...state.undo, { id, p, r, old: rounds[r][p], now: entry, hand, fixing }].slice(-30);
+  state.game = { ...saveEntry(state.game, entry), fixing: false };
+}
+function openGame(game) {
+  if (state.game) state.paused = [state.game, ...state.paused];
+  state.paused = state.paused.filter(g => g.id !== game?.id);
+  state.game = game; state.undo = []; state.view = "play"; state.editing = false;
+}
 
 // How each game takes in a round: hint is the line under the name, keys are the buttons.
 const PADS = {
@@ -65,6 +89,8 @@ const PADS = {
   },
 };
 
+const groupStatus = () => (net.peers ? `${net.peers} ${net.peers === 1 ? "anden" : "andre"} forbundet` : net.blocked ? "Ingen direkte forbindelse. Prøv samme Wi-Fi" : "Ingen andre forbundet lige nu");
+
 const views = {
   setup() {
     const { roster, picked, teams, editing } = state, team = teamOf(picked);
@@ -73,25 +99,29 @@ const views = {
       ${editing ? "" : `<div class="games" role="group" aria-label="Vælg spil">${Object.entries(GAMES).map(([type, { name, about, mark }]) => `<button data-do="chooseGame" data-type="${type}" data-game="${type}" aria-pressed="${type === state.type}"><span class="mark" aria-hidden="true">${mark}</span><span class="name">${name}<small>${about}</small></span></button>`).join("")}</div>`}
       ${teams.length ? `<h2>Hold</h2>${editing ? `<ul class="list">${teams.map(t => `<li class="row"><span class="grow name">${esc(t.name)}</span>${tools("Team", t.id, t.name)}</li>`).join("")}</ul>`
         : `<div class="chips">${teams.map(t => `<button data-do="pickTeam" data-id="${t.id}" aria-pressed="${t === team}">${esc(t.name)}</button>`).join("")}</div>`}` : ""}
+      ${state.paused.length && !editing ? `<h2>I gang</h2><ul class="list">${state.paused.map(g => `<li><button class="player" data-do="resume" data-id="${g.id}"><span class="grow name">${rulesOf(g).name}<small>${esc(g.players.join(", "))}</small></span><span>Fortsæt</span></button></li>`).join("")}</ul>` : ""}
       <h2>Spillere</h2>
       ${roster.length ? `<ul class="list">${roster.map(({ id, name }) => { const place = picked.indexOf(id) + 1; return editing ? `<li class="row"><span class="grow name">${esc(name)}</span>${tools("Player", id, name)}</li>`
         : `<li><button class="player" data-do="togglePlayer" data-id="${id}" aria-pressed="${place > 0}" ${!place && picked.length >= MAX_PLAYERS ? "disabled" : ""}><span class="place">${place || ""}</span><span class="grow name">${esc(name)}</span></button></li>`; }).join("")}</ul>` : `<p class="gray">Tilføj dem, du spiller med. De bliver husket til næste gang.</p>`}
-      <form class="row" id="add"><input class="grow" name="name" placeholder="Ny spiller" aria-label="Ny spiller" maxlength="24" autocomplete="off" autocapitalize="words" enterkeyhint="done"><button>Tilføj</button></form>
+      <form class="row" id="add"><input class="grow" id="new-player" name="name" placeholder="Ny spiller" aria-label="Ny spiller" maxlength="24" autocomplete="off" autocapitalize="words" enterkeyhint="done"><button>Tilføj</button></form>
       ${picked.length >= 2 && !team && !editing ? `<button data-do="saveTeam">Gem de ${picked.length} valgte som hold</button>` : ""}
-      <label class="row"><span class="grow">Der spilles til</span><input type="number" inputmode="numeric" data-goal min="1" max="9999" value="${goalOf(state.type)}"></label>
+      <label class="row"><span class="grow">Der spilles til</span><input type="number" id="goal" inputmode="numeric" data-goal min="1" max="9999" value="${goalOf(state.type)}"></label>
+      <h2>Gruppe</h2>
+      ${state.group ? `<button class="player" data-do="showPanel" data-panel="group"><span class="grow name">${showCode(state.group)}<small>${groupStatus()}</small></span><span>Vis</span></button>`
+        : `<p class="gray">Del spillere, hold og point live mellem jeres telefoner.</p><div class="row even"><button data-do="createGroup">Opret gruppe</button><button data-do="showPanel" data-panel="join">Deltag</button></div>`}
       ${state.history.length ? `<h2>Tidligere spil</h2>${historyList()}` : ""}
       <div class="bottom startbar"><button class="main" data-do="start" ${picked.length < 2 ? "disabled" : ""}>${picked.length < 2 ? "Vælg mindst 2 spillere" : `Start ${GAMES[state.type].name} med ${picked.length}`}</button></div>`;
   },
   play() {
-    const g = state.game, sums = totals(g), won = winner(g), last = g.rounds.length - 1, { p, r } = g.sel;
-    const editing = r < last || !!g.rounds[r][p];
+    const g = state.game, sums = totals(g), won = winner(g), open = openRound(g), { p, r } = g.sel;
+    const editing = !!g.rounds[r][p];
     if (won >= 0 && !g.fixing) return `<div class="hero"><div class="bigcard"><b>${sums[won]}</b><span>point</span></div><div class="grow"><h1>${esc(g.players[won])} vandt</h1><p class="gray">Efter ${g.rounds.length} ${g.rounds.length === 1 ? "runde" : "runder"}</p></div></div>
       ${ranking(g.players, sums)}
       <div class="bottom"><div class="row actions"><button data-do="undo" ${state.undo.length ? "" : "disabled"}>Fortryd</button><button class="main" data-do="finish">Nyt spil</button></div></div>`;
     const pad = PADS[g.type ?? "flop7"];
     return `<div class="hero"><div class="bigcard" aria-live="polite"><b>${handPoints(g)}</b><span>point</span></div>
         <div class="grow"><h1>${esc(g.players[p])}</h1><p class="gray">${editing ? "Retter runde" : "Runde"} ${r + 1} · ${pad.hint(g) || `først til ${g.goal}`}</p></div></div>
-      <div class="players">${g.players.map((name, i) => { const e = g.rounds[last][i]; return `<button data-do="pick" data-p="${i}" class="${e ? "done" : ""}" aria-pressed="${i === p}"><span>${esc(name)}</span><b>${sums[i]}</b><small>${!e ? "" : e.bust ? "Bust" : signed(entryPoints(g, e))}</small></button>`; }).join("")}</div>
+      <div class="players">${g.players.map((name, i) => { const e = g.rounds[open][i]; return `<button data-do="pick" data-p="${i}" class="${e ? "done" : ""}" aria-pressed="${i === p}"><span>${esc(name)}</span><b>${sums[i]}</b><small>${!e ? "" : e.bust ? "Bust" : signed(entryPoints(g, e))}</small></button>`; }).join("")}</div>
       <div class="bottom">${pad.keys(g)}
         <div class="row actions"><button data-do="undo" ${state.undo.length ? "" : "disabled"}>Fortryd</button><button class="main" data-do="save">${editing ? "Gem rettelse" : "Gem point"}</button></div></div>`;
   },
@@ -105,7 +135,24 @@ const views = {
   },
   history() {
     return `<h1>Tidligere spil</h1>${state.history.length ? historyList() : `<p class="gray">Færdige spil bliver gemt her.</p>`}
-      <div class="bottom"><button data-do="quit">Afslut dette spil</button></div>`;
+      <div class="bottom"><div class="row even"><button data-do="pause">Læg til side</button><button data-do="quit">Afslut spil</button></div></div>`;
+  },
+  group() {
+    return `<div class="row"><h1 class="grow">Gruppe</h1><button data-do="showPanel" data-panel="">Tilbage</button></div>
+      <p>${groupStatus()}</p>
+      <div class="qr" id="qr" role="img" aria-label="QR-kode med invitationen"></div>
+      <p class="code">${showCode(state.group)}</p>
+      <button class="main" data-do="invite">Send invitation</button>
+      <p class="gray">Den anden åbner Flop 7, trykker på <b>Deltag</b> og scanner QR-koden eller skriver koden.</p>
+      <p class="gray">Point sendes direkte mellem telefonerne, mens appen er åben på begge. Ellers følger de med, næste gang I har appen åben samtidig. Alle med koden kan se og rette alt.</p>
+      <div class="bottom"><button data-do="leaveGroup">Forlad gruppen</button></div>`;
+  },
+  join() {
+    return `<div class="row"><h1 class="grow">Deltag i gruppe</h1><button data-do="showPanel" data-panel="">Tilbage</button></div>
+      ${invited && !navigator.standalone && /iPhone|iPad/.test(navigator.userAgent) ? `<p><b>Har du Flop 7 på din Home Screen?</b> Så åbn den dér, og scan eller skriv koden. Appen og Safari deler ikke data.</p>` : ""}
+      <button class="main" data-do="scan">Scan QR-kode</button>
+      <form id="join"><label for="code">Eller skriv koden</label><div class="row"><input class="grow" id="code" name="code" value="${invited ? showCode(invited) : ""}" placeholder="ABCD-EFGH-JKLM" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go"><button>Deltag</button></div></form>
+      <p class="gray">Dine egne spillere, hold og spil bliver lagt sammen med gruppens. Alle i gruppen kan se dem.</p>`;
   },
 };
 
@@ -117,12 +164,22 @@ function historyList() {
   return state.history.map((h, i) => `<section class="game"><div class="row"><p class="grow gray"><b>${rulesOf(h).name}</b> · ${new Date(h.at).toLocaleDateString("da-DK", { day: "numeric", month: "long", year: "numeric" })}</p><button class="icon" data-do="forget" data-i="${i}" aria-label="Slet spillet">✕</button></div>${ranking(h.players, h.totals)}</section>`).join("");
 }
 
-function render() {
-  const view = state.game ? state.view : "setup";
+function render(keepInput = false) {
+  if (panel === "group" && !state.group) panel = null;
+  const view = panel ?? (state.game ? state.view : "setup");
   const active = document.activeElement, focus = active?.dataset?.do ? { ...active.dataset } : null;
   document.documentElement.dataset.game = state.game ? state.game.type ?? "flop7" : state.type;
+  // What the person is typing outlives a new drawing, since others can change the page at any time.
+  const typed = keepInput ? [...app.querySelectorAll("input[id]")].map(({ id, value, selectionStart, type }) => ({ id, value, at: type === "text" ? selectionStart : null, on: active?.id === id })) : [];
   app.innerHTML = views[view]();
-  tabs.innerHTML = state.game ? [["play", "Spil"], ["rounds", "Runder"], ["history", "Tidligere"]].map(([id, label]) => `<button data-do="view" data-view="${id}" ${id === view ? 'aria-current="page"' : ""}>${label}</button>`).join("") : "";
+  for (const { id, value, at, on } of typed) {
+    const input = document.getElementById(id);
+    if (!input) continue;
+    input.value = value;
+    if (on) { input.focus({ preventScroll: true }); if (at !== null) input.setSelectionRange(at, at); }
+  }
+  if (view === "group") drawQr();
+  tabs.innerHTML = panel || !state.game ? "" : (state.group ? `<button class="sync ${net.peers ? "live" : ""}" data-do="showPanel" data-panel="group">${groupStatus()}</button>` : "") + [["play", "Spil"], ["rounds", "Runder"], ["history", "Tidligere"]].map(([id, label]) => `<button data-do="view" data-view="${id}" ${id === view ? 'aria-current="page"' : ""}>${label}</button>`).join("");
   // The page is drawn anew, so a keyboard keeps its place by the same data attributes.
   if (focus) [...document.querySelectorAll("[data-do]")].find(b => Object.keys(focus).every(k => b.dataset[k] === focus[k]))?.focus({ preventScroll: true });
   store();
@@ -161,16 +218,24 @@ const actions = {
     if (!state.roster.length) state.editing = false;
   },
   start() {
-    state.game = { ...newGame(state.type, state.picked.map(playerName), goalOf(state.type)), ids: [...state.picked] };
-    state.undo = []; state.view = "play"; state.editing = false;
+    openGame({ ...newGame(state.type, state.picked.map(playerName), goalOf(state.type)), id: newId(), ids: [...state.picked] });
   },
+  resume({ id }) { openGame(state.paused.find(g => g.id === id)); },
+  pause() { putAside = state.game.id; openGame(null); },
   card({ card }) { state.game = tapCard(state.game, card); },
   untap() { state.game = { ...state.game, hand: state.game.hand.slice(0, -1) }; },
   clear() { state.game = { ...state.game, hand: [] }; },
-  pick({ p }) { state.game = select(state.game, +p, state.game.rounds.length - 1); },
-  save() { setGame({ ...saveEntry(state.game, { hand: state.game.hand, bust: false }), fixing: false }, true); },
-  bust() { setGame({ ...saveEntry(state.game, { hand: [], bust: true }), fixing: false }, true); },
-  undo() { if (state.undo.length) { state.game = state.undo.at(-1); state.undo = state.undo.slice(0, -1); } },
+  pick({ p }) { state.game = select(state.game, +p, openRound(state.game)); },
+  save() { writeEntry({ hand: state.game.hand, bust: false }); },
+  bust() { writeEntry({ hand: [], bust: true }); },
+  undo() {
+    const u = state.undo.at(-1), g = state.game;
+    state.undo = state.undo.slice(0, -1);
+    if (!u || u.id !== g.id) return;
+    if (JSON.stringify(g.rounds[u.r]?.[u.p]) !== JSON.stringify(u.now)) { alert(`En anden har siden rettet ${g.players[u.p]}, runde ${u.r + 1}.`); return; }
+    const next = setEntry(g, u.p, u.r, u.old);
+    state.game = next.rounds[u.r] ? { ...next, sel: { p: u.p, r: u.r }, hand: u.hand, fixing: !!u.fixing } : { ...selectNext(next), fixing: false };
+  },
   edit({ p, r }) { state.game = { ...select(state.game, +p, +r), fixing: true }; state.view = "play"; },
   rename({ p }) {
     const id = state.game.ids[p], name = askName("Nyt navn", state.game.players[p], state.roster.filter(o => o.id !== id).map(o => o.name));
@@ -182,23 +247,128 @@ const actions = {
   },
   finish() {
     const g = state.game;
-    if (winner(g) >= 0) state.history = [{ at: Date.now(), type: g.type, players: g.players, totals: totals(g) }, ...state.history].slice(0, 100);
+    if (winner(g) >= 0) state.history = [{ id: g.id, at: Date.now(), type: g.type, players: g.players, totals: totals(g) }, ...state.history].slice(0, 100);
     state.game = null; state.undo = [];
   },
-  quit() { if (winner(state.game) >= 0 || confirm("Afslut spillet uden at gemme det?")) actions.finish(); },
-  forget({ i }) { if (confirm("Slet dette spil?")) state.history = state.history.filter((_, j) => j !== +i); },
+  quit() { if (winner(state.game) >= 0 || confirm(state.group ? "Afslut spillet uden at gemme det? Det forsvinder for alle i gruppen." : "Afslut spillet uden at gemme det?")) actions.finish(); },
+  forget({ i }) { if (confirm(state.group ? "Slet dette spil for alle i gruppen?" : "Slet dette spil?")) state.history = state.history.filter((_, j) => j !== +i); },
+  showPanel({ panel: next }) { panel = next || null; if (!panel) invited = ""; },
+  createGroup() { enterGroup(newCode()); },
+  leaveGroup() {
+    if (!confirm("Forlad gruppen? Du beholder det, du har nu, men får ikke flere opdateringer.")) return;
+    state.group = null; doc = {}; panel = null;
+    disconnect();
+  },
+  async invite() {
+    const url = inviteLink(), text = `Vær med i vores Flop 7-gruppe. Åbn Flop 7, tryk på Deltag, og skriv koden ${showCode(state.group)}`;
+    try {
+      if (navigator.share) await navigator.share({ title: "Flop 7", text, url });
+      else { await navigator.clipboard.writeText(`${text}\n${url}`); alert("Invitationen er kopieret."); }
+    } catch { /* the person closed the share sheet */ }
+  },
+  scan() { startScan(); },
 };
+
+// GROUP
+let putAside = null;   // a game that this phone left on purpose does not open again by itself
+const inviteLink = () => `${location.origin}${location.pathname}#gruppe=${state.group}`;
+const handlers = {
+  fullDocument: () => doc,
+  receive(records, from) {
+    const news = merge(doc, records);
+    if (!Object.keys(news).length) return;
+    broadcast(news, from);
+    state = fromRecords(doc, state);
+    // A game that somebody has just started opens on the other phones too.
+    const started = state.paused.find(g => g.startedAt > Date.now() - 120000 && g.id !== putAside);
+    if (!state.game && !panel && !state.editing && started) { openGame(started); }
+    render(true);
+  },
+  changed: () => render(true),
+};
+function enterGroup(code) {
+  if (code === state.group) { panel = "group"; return; }
+  // The oldest possible stamp: where the group already has a record, the group's own is the one that counts.
+  doc = {};
+  commit(doc, toRecords(state), state.device, 1);
+  state.group = code; panel = "group"; invited = "";
+  connect(code, handlers);
+}
+const joinWith = text => {
+  const code = readCode(text);
+  if (!code) { alert("Koden skal være på 12 tegn, fx ABCD-EFGH-JKLM."); return false; }
+  if (state.group && state.group !== code && !confirm("Du er allerede i en gruppe. Vil du skifte?")) return false;
+  enterGroup(code); render(); scrollTo(0, 0);
+  return true;
+};
+async function drawQr() {
+  try {
+    const { qrcode } = await import("./vendor/qr.js");
+    const box = document.getElementById("qr"), qr = qrcode(0, "M");
+    if (!box) return;
+    qr.addData(inviteLink()); qr.make();
+    box.innerHTML = qr.createSvgTag({ scalable: true, margin: 8 });
+  } catch { /* offline: the code in letters still stands there */ }
+}
+
+// The scanner is in the app because the iPhone's camera opens links in Safari, which has its own data.
+const scanner = document.getElementById("scanner");
+async function startScan() {
+  const video = scanner.querySelector("video"), canvas = document.createElement("canvas"), pen = canvas.getContext("2d", { willReadFrequently: true });
+  scanner.showModal();
+  let stream;
+  const stop = () => { stream?.getTracks().forEach(track => track.stop()); video.srcObject = null; };
+  scanner.addEventListener("close", stop, { once: true });
+  try {
+    const { jsQR } = await import("./vendor/qr.js");
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+    if (!scanner.open) return stop();
+    video.srcObject = stream;
+    await video.play();
+    while (scanner.open) {
+      const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight, 1));
+      canvas.width = video.videoWidth * scale; canvas.height = video.videoHeight * scale;
+      if (canvas.width && canvas.height) {
+        pen.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const found = jsQR(pen.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
+        if (found && readCode(found.data)) { scanner.close(); joinWith(found.data); return; }
+      }
+      await new Promise(done => setTimeout(done, 120));
+    }
+  } catch {
+    if (!scanner.open) return;
+    scanner.close();
+    alert("Kameraet kunne ikke åbnes. Giv adgang til kameraet, eller skriv koden i stedet.");
+  }
+}
+scanner.querySelector("button").addEventListener("click", () => scanner.close());
+
+// A phone drops its connections while the app is in the background, so it calls the others again.
+let hiddenAt = 0;
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) hiddenAt = Date.now();
+  else if (state.group && (Date.now() - hiddenAt > 5000 || !net.peers)) connect(state.group, handlers);
+});
+addEventListener("online", () => { if (state.group) connect(state.group, handlers); });
+function readInvite() {
+  const code = location.hash.includes("gruppe=") ? readCode(location.hash) : null;
+  if (!code) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  if (code === state.group) panel = "group"; else { invited = code; panel = "join"; }
+}
+addEventListener("hashchange", () => { readInvite(); render(); });
 
 document.addEventListener("click", event => {
   const button = event.target.closest("[data-do]");
   if (!button || button.disabled) return;
-  const { do: name, ...args } = button.dataset, before = state.view + !!state.game;
+  const { do: name, ...args } = button.dataset, before = panel + state.view + state.game?.id;
   actions[name](args);
   render();
-  if (before !== state.view + !!state.game) scrollTo(0, 0);
+  if (before !== panel + state.view + state.game?.id) scrollTo(0, 0);
 });
 document.addEventListener("submit", event => {
   event.preventDefault();
+  if (event.target.id === "join") return void joinWith(event.target.elements.code.value);
   const name = event.target.elements.name.value.trim();
   if (!name) return;
   let player = state.roster.find(p => same(p.name, name));   // a known name is ticked, not added twice
@@ -223,4 +393,6 @@ async function keepAwake() {
 document.addEventListener("visibilitychange", keepAwake);
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+readInvite();
 render();
+if (state.group) connect(state.group, handlers);
