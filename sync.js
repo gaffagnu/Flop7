@@ -1,6 +1,7 @@
 // Sharing between phones, with no DOM and no network. Used by app.js and test.js.
 // All that a group shares is a flat set of records, and the newest write of each record wins:
-//   p/<id> a player, t/<id> a team, h/<id> a finished game, g/<id> a game in progress, e/<game id>/<round>/<player> 1 score.
+//   p/<id> a player, t/<id> a team, h/<id> a finished game, g/<id> a game in progress, e/<game id>/<round>/<player> 1 score,
+//   x/<game id>/<round>/<player> the fines of that player in that round.
 // The document keeps each record as [value, time, device]. A deleted record stays as null, so that it cannot come back.
 const CODE_CHARS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ", CODE_LENGTH = 12;   // 60 bits, with no 0, 1, I and O
 const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(CODE_LENGTH)), n => CODE_CHARS[n % CODE_CHARS.length]).join("");
@@ -25,9 +26,10 @@ const SHAPES = {
     ? { at: v.at, type: v.type, players: v.players, totals: v.totals } : undefined,
   g: v => rules.GAMES[v.type] && isList(v.players, 18, isName) && isList(v.ids, 18, isId) && v.ids.length === v.players.length && v.ids.length > 1 && Number.isFinite(v.goal) && Number.isFinite(v.startedAt)
     ? { type: v.type, players: v.players, ids: v.ids, goal: v.goal, startedAt: v.startedAt } : undefined,
+  x: v => Number.isInteger(v.count) && v.count > 0 && v.count <= 20 ? { count: v.count } : undefined,
   e: v => isList(v.hand, 200, c => rules.CARD_NAMES.includes(c)) ? { hand: v.hand, bust: !!v.bust } : undefined,
 };
-const isKey = key => /^([pthg]\/[\w-]{1,40}|e\/[\w-]{1,40}\/\d{1,3}\/\d{1,2})$/.test(key);
+const isKey = key => /^([pthg]\/[\w-]{1,40}|[ex]\/[\w-]{1,40}\/\d{1,3}\/\d{1,2})$/.test(key);
 function clean(key, value) {
   if (!isKey(key)) return undefined;
   return value === null ? null : typeof value === "object" ? SHAPES[key[0]](value) : undefined;
@@ -42,6 +44,7 @@ function toRecords(state) {
   for (const game of openGames(state)) {
     records["g/" + game.id] = game;
     game.rounds.forEach((round, r) => round.forEach((entry, p) => { if (entry) records[`e/${game.id}/${r}/${p}`] = entry; }));
+    for (const [place, count] of Object.entries(game.fines ?? {})) records[`x/${game.id}/${place}`] = { count };
   }
   return Object.fromEntries(Object.entries(records).map(([key, value]) => [key, clean(key, value)]).filter(([, value]) => value));
 }
@@ -64,7 +67,7 @@ function merge(doc, incoming) {
     if (!Array.isArray(record)) continue;
     const [raw, time, device] = record, value = clean(key, raw), mine = doc[key];
     if (value === undefined || !Number.isFinite(time) || typeof device !== "string") continue;
-    if (key[0] === "e" && doc["g/" + key.split("/")[1]]?.[0] === null) continue;
+    if ("ex".includes(key[0]) && doc["g/" + key.split("/")[1]]?.[0] === null) continue;
     if (!mine || time > mine[1] || (time === mine[1] && device > mine[2])) doc[key] = news[key] = [value, time, device];
   }
   sweep(doc);
@@ -73,7 +76,7 @@ function merge(doc, incoming) {
 
 // A game that is over needs none of its scores.
 function sweep(doc) {
-  for (const key of Object.keys(doc)) if (key[0] === "e" && doc["g/" + key.split("/")[1]]?.[0] === null) delete doc[key];
+  for (const key of Object.keys(doc)) if ("ex".includes(key[0]) && doc["g/" + key.split("/")[1]]?.[0] === null) delete doc[key];
 }
 
 // The state of the app after a merge. What belongs to this phone alone (who is picked, the cards being tapped) stays.
@@ -90,13 +93,14 @@ function fromRecords(doc, state) {
   for (const team of all("t").map(t => ({ ...t, ids: real(t.ids) }))) {
     if (team.ids.length > 1 && !teams.some(t => sameName(t.name, team.name) && t.ids.join() === team.ids.join())) teams.push(team);
   }
-  const scores = {};
+  const scores = {}, fines = {};
+  for (const key of Object.keys(doc)) if (key[0] === "x" && doc[key][0]) { const [, id, r, p] = key.split("/"); (fines[id] ??= {})[`${r}/${p}`] = doc[key][0].count; }
   for (const key of Object.keys(doc)) if (key[0] === "e" && doc[key][0]) { const [, id, r, p] = key.split("/"); (scores[id] ??= []).push([+r, +p, doc[key][0]]); }
   const games = all("g").map(({ id, ...g }) => {
     const mine = scores[id] ?? [], rounds = Array.from({ length: 1 + Math.max(0, ...mine.map(([r]) => r)) }, () => g.players.map(() => null));
     for (const [r, p, entry] of mine) if (p < g.players.length) rounds[r][p] = entry;
     const old = openGames(state).find(o => o.id === id);
-    const game = rules.tidy({ ...g, id, ids: g.ids.map(i => alias[i] ?? i), rounds, sel: { p: 0, r: 0 }, hand: [] });
+    const game = rules.tidy({ ...g, id, ids: g.ids.map(i => alias[i] ?? i), rounds, fines: fines[id] ?? {}, sel: { p: 0, r: 0 }, hand: [] });
     if (!old) return rules.selectNext(game);
     const { p, r } = old.sel, there = !!game.rounds[r], next = { ...game, sel: old.sel, hand: old.hand, fixing: !!old.fixing && there };
     // Somebody else has just given this player a score, so go on to the next one.

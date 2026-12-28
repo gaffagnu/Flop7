@@ -30,18 +30,27 @@ const CARD_NAMES = [...NUMBERS, ...MODIFIERS, ...CARDS_500.flatMap(({ value }) =
 
 const GAMES = {
   flop7: { name: "Flop 7", about: "Saml 7 kort", mark: "7", goal: 200, points: flopPoints, tap: flopTap },
-  rummy500: { name: "500", about: "Dansk rommy", mark: "A", goal: 500, points: hand => hand.reduce((sum, tap) => sum + Number(tap), 0), tap: (hand, tap) => [...hand, tap] },
+  rummy500: { name: "500", about: "Dansk rommy", mark: "A", goal: 500, fine: 50, points: hand => hand.reduce((sum, tap) => sum + Number(tap), 0), tap: (hand, tap) => [...hand, tap] },
 };
 
 // THE SCORE SHEET, the same for all games. An entry is {hand, bust}, or null while the player has no score in that round.
 const rulesOf = game => GAMES[game.type] ?? GAMES.flop7;   // games saved before 500 came have no type
 const handPoints = game => rulesOf(game).points(game.hand);
 const entryPoints = (game, entry) => (!entry || entry.bust ? 0 : rulesOf(game).points(entry.hand));
+// A fine (500: taking the pile without being able to meld) is noted during the round, in game.fines["round/player"] as a count.
+// It goes into the total together with the player's cards, when they are counted.
+const finesOf = (game, p, r) => game.fines?.[`${r}/${p}`] ?? 0;
+const finePoints = (game, p, r) => -finesOf(game, p, r) * (rulesOf(game).fine ?? 0) || 0;
+const roundPoints = (game, p, r) => (game.rounds[r]?.[p] ? entryPoints(game, game.rounds[r][p]) + finePoints(game, p, r) : 0);
+function addFine(game, p, r, by) {
+  const { [`${r}/${p}`]: old = 0, ...fines } = game.fines ?? {}, count = Math.max(0, Math.min(20, old + by));
+  return tidy({ ...game, fines: count ? { ...fines, [`${r}/${p}`]: count } : fines });
+}
 const tapCard = (game, card) => ({ ...game, hand: rulesOf(game).tap(game.hand, card) });
 
 const newGame = (type, players, goal) => ({ type, players, goal, rounds: [players.map(() => null)], sel: { p: 0, r: 0 }, hand: [], startedAt: Date.now() });
 
-const totals = game => game.players.map((_, p) => game.rounds.reduce((sum, round) => sum + entryPoints(game, round[p]), 0));
+const totals = game => game.players.map((_, p) => game.rounds.reduce((sum, _, r) => sum + roundPoints(game, p, r), 0));
 
 // The game ends after a full round when 1 player leads with the goal or more. A tie plays on.
 function winner(game) {
@@ -86,4 +95,4 @@ function select(game, p, r) {
   return { ...game, sel: { p, r }, hand: entry && !entry.bust ? entry.hand : [] };
 }
 
-if (typeof module !== "undefined") module.exports = { GAMES, CARD_NAMES, tidy, setEntry, openRound, handPoints, tapCard, newGame, totals, winner, saveEntry, select, selectNext, entryPoints };
+if (typeof module !== "undefined") module.exports = { GAMES, CARD_NAMES, tidy, addFine, finePoints, setEntry, openRound, handPoints, tapCard, newGame, totals, winner, saveEntry, select, selectNext, entryPoints };

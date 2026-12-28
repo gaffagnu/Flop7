@@ -19,7 +19,7 @@ function load() {
     all.device ??= newId();
     if (all.game && !all.game.id) all.game = { ...all.game, id: newId(), type: all.game.type ?? "flop7" };
     all.history = all.history.map(h => ({ ...h, id: h.id ?? "h" + h.at.toString(36), type: h.type ?? "flop7" }));
-    all.undo = all.undo.filter(u => u.now);
+    all.undo = all.undo.filter(u => u.now || u.fine);
     return all;
   } catch { return { ...fresh, device: newId() }; }
 }
@@ -76,14 +76,16 @@ const PADS = {
     },
   },
   rummy500: {
-    hint(g) { return g.hand.length ? `${g.hand.length} kort talt` : ""; },
+    hint(g) { const fine = finePoints(g, g.sel.p, g.sel.r); return [g.hand.length ? `${g.hand.length} kort talt` : "", fine ? `straf ${fine}` : ""].filter(Boolean).join(" · "); },
     keys(g) {
       const side = (sign, title) => {
         const sum = g.hand.filter(t => t[0] === sign).reduce((a, t) => a + Number(t), 0);
         return `<div class="side ${sign === "-" ? "minus" : ""}"><p><span class="grow">${title}</span><b>${signed(sum)}</b></p>${CARDS_500.map(({ value, name }) => { const count = g.hand.filter(t => t === sign + value).length;
           return `<button data-do="card" data-card="${sign}${value}" aria-label="${name} ${title.toLowerCase()}, ${sign}${value}. ${count} talt"><span class="grow">${name}<small>${sign}${value}</small></span>${count ? `<b class="count">${count}</b>` : ""}</button>`; }).join("")}</div>`;
       };
-      return `<div class="sides">${side("+", "På bordet")}${side("-", "På hånden")}</div>
+      const fines = finesOf(g, g.sel.p, g.sel.r);
+      return `<div class="row fine"><button class="grow" data-do="fine" data-by="1" aria-label="Straf: tog bunken uden at kunne lægge ned, -50. ${fines} givet"><span class="grow">Tog bunken forgæves<small>-50 i denne runde</small></span>${fines ? `<b class="count">${fines}</b>` : ""}</button>${fines ? `<button data-do="fine" data-by="-1" aria-label="Fjern en straf">Fjern</button>` : ""}</div>
+        <div class="sides">${side("+", "På bordet")}${side("-", "På hånden")}</div>
         <div class="row even"><button data-do="untap" ${g.hand.length ? "" : "disabled"} aria-label="Fjern sidste kort">Fjern sidste</button><button data-do="clear" ${g.hand.length ? "" : "disabled"}>Ryd kort</button></div>`;
     },
   },
@@ -119,9 +121,9 @@ const views = {
       ${ranking(g.players, sums)}
       <div class="bottom"><div class="row actions"><button data-do="undo" ${state.undo.length ? "" : "disabled"}>Fortryd</button><button class="main" data-do="finish">Nyt spil</button></div></div>`;
     const pad = PADS[g.type ?? "flop7"];
-    return `<div class="hero"><div class="bigcard" aria-live="polite"><b>${handPoints(g)}</b><span>point</span></div>
+    return `<div class="hero"><div class="bigcard" aria-live="polite"><b>${handPoints(g) + finePoints(g, p, r)}</b><span>point</span></div>
         <div class="grow"><h1>${esc(g.players[p])}</h1><p class="gray">${editing ? "Retter runde" : "Runde"} ${r + 1} · ${pad.hint(g) || `først til ${g.goal}`}</p></div></div>
-      <div class="players">${g.players.map((name, i) => { const e = g.rounds[open][i]; return `<button data-do="pick" data-p="${i}" class="${e ? "done" : ""}" aria-pressed="${i === p}"><span>${esc(name)}</span><b>${sums[i]}</b><small>${!e ? "" : e.bust ? "Bust" : signed(entryPoints(g, e))}</small></button>`; }).join("")}</div>
+      <div class="players">${g.players.map((name, i) => { const e = g.rounds[open][i]; return `<button data-do="pick" data-p="${i}" class="${e ? "done" : ""}" aria-pressed="${i === p}"><span>${esc(name)}</span><b>${sums[i]}</b><small>${!e ? (finePoints(g, i, open) ? `straf ${finePoints(g, i, open)}` : "") : e.bust ? "Bust" : signed(roundPoints(g, i, open))}</small></button>`; }).join("")}</div>
       <div class="bottom">${pad.keys(g)}
         <div class="row actions"><button data-do="undo" ${state.undo.length ? "" : "disabled"}>Fortryd</button><button class="main" data-do="save">${editing ? "Gem rettelse" : "Gem point"}</button></div></div>`;
   },
@@ -129,7 +131,7 @@ const views = {
     const g = state.game, sums = totals(g);
     return `<h1>${rulesOf(g).name}, runder</h1><p class="gray">Tryk på et tal for at rette det, eller på et navn for at omdøbe.</p>
       <div class="scroll"><table><thead><tr><th><span aria-label="Runde">#</span></th>${g.players.map((name, p) => `<th><button data-do="rename" data-p="${p}">${esc(name)}</button></th>`).join("")}</tr></thead>
-      <tbody>${g.rounds.map((round, r) => `<tr><td>${r + 1}</td>${round.map((e, p) => `<td><button data-do="edit" data-p="${p}" data-r="${r}" aria-label="${esc(g.players[p])}, runde ${r + 1}: ${e ? (e.bust ? "bust" : entryPoints(g, e)) : "mangler"}">${!e ? "·" : e.bust ? "Bust" : entryPoints(g, e)}</button></td>`).join("")}</tr>`).join("")}</tbody>
+      <tbody>${g.rounds.map((round, r) => `<tr><td>${r + 1}</td>${round.map((e, p) => `<td><button data-do="edit" data-p="${p}" data-r="${r}" aria-label="${esc(g.players[p])}, runde ${r + 1}: ${e ? (e.bust ? "bust" : roundPoints(g, p, r)) : "mangler"}">${!e ? (finePoints(g, p, r) ? `(${finePoints(g, p, r)})` : "·") : e.bust ? "Bust" : roundPoints(g, p, r)}</button></td>`).join("")}</tr>`).join("")}</tbody>
       <tfoot><tr><td></td>${sums.map(s => `<td>${s}</td>`).join("")}</tr></tfoot></table></div>
       <h2>Stilling</h2>${ranking(g.players, sums)}`;
   },
@@ -228,10 +230,16 @@ const actions = {
   pick({ p }) { state.game = select(state.game, +p, openRound(state.game)); },
   save() { writeEntry({ hand: state.game.hand, bust: false }); },
   bust() { writeEntry({ hand: [], bust: true }); },
+  fine({ by }) {
+    const { id, sel: { p, r } } = state.game;
+    state.undo = [...state.undo, { id, p, r, fine: +by }].slice(-30);
+    state.game = addFine(state.game, p, r, +by);
+  },
   undo() {
     const u = state.undo.at(-1), g = state.game;
     state.undo = state.undo.slice(0, -1);
     if (!u || u.id !== g.id) return;
+    if (u.fine) { state.game = addFine(g, u.p, u.r, -u.fine); return; }
     if (JSON.stringify(g.rounds[u.r]?.[u.p]) !== JSON.stringify(u.now)) { alert(`En anden har siden rettet ${g.players[u.p]}, runde ${u.r + 1}.`); return; }
     const next = setEntry(g, u.p, u.r, u.old);
     state.game = next.rounds[u.r] ? { ...next, sel: { p: u.p, r: u.r }, hand: u.hand, fixing: !!u.fixing } : { ...selectNext(next), fixing: false };

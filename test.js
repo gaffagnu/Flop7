@@ -68,4 +68,18 @@ one.state.roster = one.state.roster.filter(p => p.id !== "a2"); save(one); meet(
 const before = JSON.stringify(one.doc);
 merge(one.doc, { "p/x": [{ name: 5 }, 9e9, "z"], "q/x": [{}, 9e9, "z"], 'p/"><b>': [{ name: "A" }, 9e9, "z"], "g/y": [{ type: "none" }, 9e9, "z"], "p/y": 3, "p/z": [{ name: "A" }, "9", "z"], "e/k/0/0": [{ hand: ["<b>"] }, 9e9, "z"] });
 assert.equal(JSON.stringify(one.doc), before);
+// 500: a fine waits for the count, follows to the other phone, and can be taken back
+const { addFine } = require("./game.js");
+const three = phone("three", {}), four = phone("four", {});
+three.state.roster = [{ id: "a1", name: "Ida" }, { id: "a2", name: "Bo" }];
+three.state.game = { ...newGame("rummy500", ["Ida", "Bo"], 500), id: "g2", ids: ["a1", "a2"] };
+three.state.game = addFine(three.state.game, 1, 0, 1);
+give(save(three), four);
+let h = four.state.paused[0];
+assert.deepEqual(totals(h), [0, 0]); assert.deepEqual(h.fines, { "0/1": 1 });
+h = saveEntry(h, { hand: ["+25"], bust: false }); h = saveEntry(h, { hand: ["+15", "+10"], bust: false });
+assert.deepEqual(totals(h), [25, -25]); assert.equal(h.rounds.length, 2);
+assert.deepEqual(totals(addFine(h, 1, 0, -1)), [25, 25]); assert.deepEqual(addFine(h, 1, 0, -1).fines, {});
+four.state.paused = []; four.state.game = addFine(h, 1, 0, -1); save(four); meet(three, four); alike(three, four);
+assert.deepEqual(totals(three.state.game), [25, 25]);
 console.log("ok");

@@ -4,7 +4,7 @@ Pointtæller til kortspil. En lille webapp uden afhængigheder og uden build.
 
 - Vælg spil, når du starter: hvert spil har sine egne regler, farver og mål.
   - **Flop 7** (til 200): Tryk på de kort, spilleren har. Appen regner x2, bonuskort og +15 for 7 talkort med.
-  - **500** (dansk rommy, til 500): Tæl kortene på bordet (plus) og på hånden (minus). Joker 25, es 15, 10 og billedkort 10, 2 til 9 giver 5.
+  - **500** (dansk rommy, til 500): Tæl kortene på bordet (plus) og på hånden (minus). Joker 25, es 15, 10 og billedkort 10, 2 til 9 giver 5. Straffen på -50 for at tage bunken uden at kunne lægge ned noteres undervejs og regnes med, når spillerens kort er talt.
 - Gem spillere og hold, og kryds af, hvem der er med. Rækkefølgen, du vælger dem i, er spillerækkefølgen.
 - 2 til 18 spillere, valgfrit mål, fortryd og rettelse af tidligere runder.
 - Del spillere, hold, spil og point live i en gruppe med QR-kode, link eller kode på 12 tegn.
